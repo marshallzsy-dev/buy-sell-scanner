@@ -2,13 +2,19 @@ name: S1 daily scan
 
 on:
   schedule:
-    # cron 用 UTC。02:00 UTC = 中国时间早上 10:00。
-    # 对应美股收盘后约 6 小时（美东 22:00 夏令时/21:00 冬令时），此时 Yahoo 日线
-    # 基本已结算好——早前用 23:00 UTC(收盘后仅3h)常抓到旧帧、缺最新交易日。
-    # 跨过 UTC 零点，故星期改为 2-6（周二~周六 UTC）才能覆盖美股周一~周五的盘，
-    # 即中国时间周二~周六早上 10:00 送达。
-    - cron: '0 2 * * 2-6'
-  workflow_dispatch:           # 允许在 Actions 页面手动点一下运行
+    # cron 用 UTC。目标：北京时间上午 10 点~下午 1 点出结果（中午前后~下午 5 点前送达）。
+    #
+    # ⚠ 为什么每小时放一枪而不是单点 cron：GitHub 的 cron 调度器近年经常把定时任务
+    #   延迟 7~16 小时才创建、甚至直接丢弃（实测 02:00 的排程拖到 09:00~18:23 UTC 才跑，
+    #   北京时间变成了傍晚~次日凌晨 2 点半更新）。扫描本身只要 3 分钟，所以改成
+    #   02:17~12:17 UTC 每小时一枪、由 scan.py 自带「当天已扫过就秒退」闸门去重：
+    #   - 真正第一枪执行时 Yahoo 日线已结算（收盘后 5~6 小时）；拿到旧帧会 exit 2
+    #     自毁不覆盖数据，下一枪自动重试；
+    #   - 已扫过/超窗的枪 1 分钟内绿色退出，不重复发邮件不重复部署；
+    #   - 兜底闸门：北京时间 8~21 点窗口外不扫，保证延迟 16 小时的枪不会凌晨发邮件。
+    # 跨过 UTC 零点，故星期为 2-6（周二~周六 UTC）覆盖美股周一~周五的收盘数据。
+    - cron: '17 2-12 * * 2-6'
+  workflow_dispatch:           # 允许在 Actions 页面手动点一下运行（强制重扫，不受去重闸门影响）
 
 permissions:
   contents: write   # 允许把 state.json 提交回仓库（消失检测靠它累积历史）
@@ -29,6 +35,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # 检出 main 的实时头，而不是本事件创建时锁定的 sha：调度器把多枪延迟到
+          # 同一时刻爆发时，排在后面的 run 只有看到「上一枪刚 commit 回仓库的
+          # state.json」才能正确判定今天已扫过。dispatch 仍检出所选分支。
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || 'main' }}
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -39,9 +50,16 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run scan
+        id: scan
+        env:
+          # 只有定时触发才开「当天已扫过就秒退」闸门；手动 dispatch 一律强制重扫
+          S1_SKIP_IF_DONE: ${{ github.event_name == 'schedule' && '1' || '0' }}
         run: python scan.py
 
+      # 以下步骤在 scan.py 判定「本次跳过」（skipped=true）时全部跳过：
+      # 没有新 dashboard/state，不该 commit、不该部署、更不该再发一封邮件。
       - name: Commit updated state.json
+        if: steps.scan.outputs.skipped != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -50,16 +68,19 @@ jobs:
           git push || echo "无需推送"
 
       - name: Prepare site
+        if: steps.scan.outputs.skipped != 'true'
         run: |
           mkdir -p _site
           cp dashboard.html _site/index.html
 
       - name: Upload Pages artifact
+        if: steps.scan.outputs.skipped != 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
       - name: Deploy to GitHub Pages
+        if: steps.scan.outputs.skipped != 'true'
         id: deploy
         uses: actions/deploy-pages@v5
 
@@ -70,11 +91,12 @@ jobs:
       #   MAIL_TO        收件人地址，多个用英文逗号分隔
       # 只在 scan 成功（前面步骤都 OK）时发；限流中止(exit 2)会让 Run scan 失败从而跳过发信。
       - name: Read email subject
+        if: steps.scan.outputs.skipped != 'true'
         id: subj
         run: echo "subject=$(cat email_subject.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Send email digest
-        if: ${{ env.MAIL_TO != '' }}
+        if: ${{ steps.scan.outputs.skipped != 'true' && env.MAIL_TO != '' }}
         env:
           MAIL_TO: ${{ secrets.MAIL_TO }}
         uses: dawidd6/action-send-mail@v18

@@ -90,6 +90,14 @@ def now_et():
         return dt.datetime.utcnow() - dt.timedelta(hours=4)
 
 
+def _ci_output(key, value):
+    """写 GitHub Actions 的 step output（本地没有 GITHUB_OUTPUT 环境变量，自动跳过）。"""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{key}={value}\n")
+
+
 # ---------------------------------------------------------------------------
 # 股票池
 # ---------------------------------------------------------------------------
@@ -1356,12 +1364,34 @@ def main():
     today_str = et.strftime("%Y-%m-%d")
     today = dt.date.fromisoformat(today_str)
 
+    # 「本次扫描覆盖的美股交易日」：收盘(ET 16:00)后当晚算当天；次日凌晨(16点前)算昨天。
+    # CI 每小时多枪触发时用它去重——同一个交易日的数据只真正扫一次。
+    scan_day = et.date() if et.hour >= 16 else et.date() - dt.timedelta(days=1)
+    scan_day_str = scan_day.isoformat()
+
+    state = load_state()
+
+    # CI 定时触发的两个自愈闸门（手动 dispatch / 本地跑不设 S1_SKIP_IF_DONE，不受影响）：
+    #   1) 北京时间 8~21 点窗口之外不扫：GitHub cron 调度器经常延迟 7~16 小时才创建
+    #      run，宁可这一天不更新，也不要凌晨给邮箱/看板来一发；
+    #   2) 本交易日已成功扫过（state.scan_day 相同）→ 秒退跳过抓数据，workflow 后续
+    #      的 commit / 部署 / 发邮件步骤按 skipped=true 输出整体跳过。
+    if os.environ.get("S1_SKIP_IF_DONE") == "1":
+        bj_hour = (dt.datetime.now(dt.timezone.utc).hour + 8) % 24
+        if not (8 <= bj_hour < 21):
+            print(f"⏰ 现在北京时间 {bj_hour} 点，在当日扫描窗口(8~21点)之外，本次跳过。", flush=True)
+            _ci_output("skipped", "true")
+            sys.exit(0)
+        if state.get("scan_day") == scan_day_str:
+            print(f"交易日 {scan_day_str} 已扫过（last_run={state.get('last_run')}），本次跳过。", flush=True)
+            _ci_output("skipped", "true")
+            sys.exit(0)
+
     tickers = load_universe()
     data = fetch_all(tickers)
     skipped = [t for t in tickers if t not in data]
     print(f"成功 {len(data)} / {len(tickers)}，跳过：{skipped}", flush=True)
 
-    state = load_state()
     prev_tickers = state.get("tickers", {})
 
     # 抓取成功率过低（多半是限流/断网）时中止，避免用空快照覆盖历史、清掉消失记录
@@ -1615,8 +1645,9 @@ def main():
     with open(OUTPUT_HTML, "w", encoding="utf-8") as f:
         f.write(html)
 
-    # 更新状态
+    # 更新状态（scan_day：本次成功覆盖的交易日，是次日多枪触发去重闸门的依据）
     state["last_run"] = et.strftime("%Y-%m-%d %H:%M ET")
+    state["scan_day"] = scan_day_str
     state["tickers"] = new_tickers_state
     state["warnings"] = warnings
     state["repaint_stats"] = rstats
@@ -1627,7 +1658,8 @@ def main():
     # 邮件正文 + 主题（供 CI 发信；本地跑也会生成，无害）
     with open(EMAIL_HTML, "w", encoding="utf-8") as f:
         f.write(render_email(b_list, s_list, warnings, meta, bstats))
-    subject = f"S1 扫描 {today_str} · B{len(b_list)} / S{len(s_list)} / 消失{len(warnings)}"
+    # 主题用「交易日」而不是 ET 当天日期：凌晨补扫时两者差一天，交易日才和邮件内容对得上
+    subject = f"S1 扫描 {scan_day_str} · B{len(b_list)} / S{len(s_list)} / 消失{len(warnings)}"
     with open(EMAIL_SUBJECT, "w", encoding="utf-8") as f:
         f.write(subject)
 
