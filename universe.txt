@@ -106,7 +106,7 @@ KO
 PEP
 ADBE
 CRM
-
+CHA
 # ── 标普500市值前250（slickcharts 权重排序，2026-09-07 抓取；已剔除与上方重复的50只）──
 GOOG
 MU
