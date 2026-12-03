@@ -99,6 +99,29 @@ git push -u origin main
 schtasks /delete /tn "S1DailyScan" /f
 ```
 
+## 看门狗：本地兜底触发（2026-12-03 加）
+
+GitHub 的 cron 调度器只能「尽力而为」：本仓库实测延迟从 7 小时一路恶化，
+2026-12-03 当天 11 架定时排程全部被丢弃，整天零 run、零更新。为此加了本地看门狗：
+
+- `watchdog.py` — 检查远端 `state.json` 的 `scan_day` 是否等于「本次应覆盖的美股交易日」；
+  不是就调 GitHub API 触发 `workflow_dispatch` 强制补扫（复用 `git push` 存在
+  Windows 凭证管理器里的 PAT，无需额外配置）。
+- `watchdog.bat` — 包装层，输出追加到 `watchdog.log`。
+- `watchdog_task.xml` — 计划任务定义：北京时间 **11:30 / 15:30 / 19:30** 各查一次，
+  错过的时点开机后自动补查（StartWhenAvailable）。
+
+注册（本文件夹里 cmd 执行一次即可）：
+
+```cmd
+schtasks /create /tn "S1Watchdog" /xml watchdog_task.xml /f
+```
+
+卸载：`schtasks /delete /tn "S1Watchdog" /f`
+
+自护规则与 `scan.py` 的闸门一致：北京时间 8~21 点窗口外、UTC 周日/周一不动作；
+补扫后如果 yfinance 限流失败，下一个时点会自动重试。
+
 ## 想改成私有仓库？
 
 公开仓库的 Pages 免费。若要私有仓库 + 私有 Pages，需要 GitHub Pro；

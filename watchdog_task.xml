@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>S1 看门狗：每日北京时间 11:30 / 15:30 / 19:30 检查 GitHub 上的每日扫描是否完成，未完成则调 API 触发 workflow_dispatch 补扫。错过的时点开机后会补跑（StartWhenAvailable）。</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-12-04T11:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition><Interval>P1D</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </TimeTrigger>
+    <TimeTrigger>
+      <StartBoundary>2026-12-04T15:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition><Interval>P1D</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </TimeTrigger>
+    <TimeTrigger>
+      <StartBoundary>2026-12-04T19:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition><Interval>P1D</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <ExecutionTimeLimit>PT15M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\Users\shuyongzhang\claude materials\s1_bot\watchdog.bat</Command>
+    </Exec>
+  </Actions>
+</Task>
