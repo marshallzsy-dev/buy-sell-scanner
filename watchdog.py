@@ -37,7 +37,7 @@ API = "https://api.github.com/repos/marshallzsy-dev/buy-sell-scanner"
 
 def now_et():
     # 与 scan.py 完全相同的口径（固定 UTC-4），保证「该扫哪个交易日」两边判断一致
-    return dt.datetime.utcnow() - dt.timedelta(hours=4)
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=4)
 
 
 def git_token():
@@ -68,7 +68,7 @@ def gh(path, token, method="GET"):
 
 
 def main():
-    utc = dt.datetime.utcnow()
+    utc = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     bj_hour = (utc.hour + 8) % 24
     if not (8 <= bj_hour < 21):
         print(f"⏰ 北京时间 {bj_hour} 点，在 8~21 点窗口外，本次不动作。")
